@@ -216,3 +216,18 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Environment variables and secrets
+.env
+.env.*
+*.pem
+*.p8
+*.key
+
+# Airflow
+airflow.db
+airflow.cfg
+logs/
+*.log
+
+# venv (in case it's not already there)
+venv/
