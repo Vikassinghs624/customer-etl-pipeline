@@ -1,33 +1,51 @@
 """
 Load layer: writes transformed customer data into Snowflake.
+
+Uses Airflow's SnowflakeHook when running inside Airflow (pulls credentials
+from the Airflow Connection 'snowflake_customer_db', encrypted in the metadata DB).
+Falls back to local .env-based config when run standalone (e.g. local testing
+via src/pipeline.py, outside of Airflow).
 """
 import pandas as pd
 import logging
-import snowflake.connector
-from config.settings import SnowflakeConfig
 
 logger = logging.getLogger(__name__)
 
+SNOWFLAKE_CONN_ID = "snowflake_customer_db"
+
 
 def get_snowflake_connection():
-    """Creates and returns a Snowflake connection using validated config."""
-    SnowflakeConfig.validate()
-    return snowflake.connector.connect(
-        account=SnowflakeConfig.ACCOUNT,
-        user=SnowflakeConfig.USER,
-        password=SnowflakeConfig.PASSWORD,
-        warehouse=SnowflakeConfig.WAREHOUSE,
-        database=SnowflakeConfig.DATABASE,
-        schema=SnowflakeConfig.SCHEMA,
-        role=SnowflakeConfig.ROLE,
-    )
+    """
+    Returns a live Snowflake connection.
+    Tries Airflow's SnowflakeHook first (production path, inside Airflow).
+    Falls back to direct snowflake-connector-python using .env config
+    (local standalone path, outside Airflow).
+    """
+    try:
+        from airflow.providers.snowflake.hooks.snowflake import SnowflakeHook
+        hook = SnowflakeHook(snowflake_conn_id=SNOWFLAKE_CONN_ID)
+        logger.info("Using Airflow SnowflakeHook connection")
+        return hook.get_conn()
+    except ImportError:
+        # Not running inside Airflow (e.g. local pytest or standalone script run)
+        logger.info("Airflow not available — falling back to local .env config")
+        import snowflake.connector
+        from config.settings import SnowflakeConfig
+        SnowflakeConfig.validate()
+        return snowflake.connector.connect(
+            account=SnowflakeConfig.ACCOUNT,
+            user=SnowflakeConfig.USER,
+            password=SnowflakeConfig.PASSWORD,
+            warehouse=SnowflakeConfig.WAREHOUSE,
+            database=SnowflakeConfig.DATABASE,
+            schema=SnowflakeConfig.SCHEMA,
+            role=SnowflakeConfig.ROLE,
+        )
 
 
 def load_customers(df: pd.DataFrame) -> int:
     """
     Loads the transformed dataframe into the CUSTOMERS table.
-    Uses executemany for a simple, dependency-light insert pattern
-    suitable for small batches.
     """
     if df.empty:
         logger.warning("No records to load — DataFrame is empty")
